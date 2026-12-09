@@ -5,12 +5,14 @@
 #   1. downloads the sources into data/ (reuses local copies when present and
 #      verifies them against build/SOURCES.sha256)
 #   2. extracts the GeoLite2 province/city tables (build/cmd/extract_geolite)
-#   3. merges qqwry mainland records into CIDRs (build/merge_qqwry.py),
-#      guarded by the APNIC delegated-allocation file
+#   3. merges the mainland overlay into CIDRs (build/merge_ip2region.py):
+#      ip2region primary, qqwry.dat fallback, province guard on
+#      disagreements, guarded by the APNIC delegated-allocation file
 #   3b. merges the IPv6 overlay (GeoCN primary, qqwry.ipdb province
 #      fallback) into CIDRs (build/merge_ipv6.py), RIR-guarded
 #   4. builds the mmdb with GeoLite2 as baseline (build/cmd/build_mmdb);
-#      the IPv6 overlay is fill-gaps-only and never overwrites GeoLite2
+#      the IPv6 overlay is fill-gaps-only and never overwrites GeoLite2;
+#      the IPv4 overlay never drops a GeoLite2 city (city_kept skips)
 #   5. runs the §5.1/§5.2/§5.3 verification (needs node; skipped with a
 #      warning when node is absent)
 #   6. writes SHA256SUMS for the deliverables
@@ -30,6 +32,12 @@ GEOLITE_URL="https://github.com/P3TERX/GeoLite.mmdb/releases/latest/download/Geo
 # qqwry.dat: metowolf's weekly re-build from the current CZ88 CZDB
 # (the FW27623 mirror froze at 2024-09-25 when CZ88 discontinued .dat).
 QQWRY_URL="https://github.com/metowolf/qqwry.dat/releases/latest/download/qqwry.dat"
+# ip2region raw text, PINNED to the evaluated commit f1781b7 (2026-11-24).
+# The free data updates irregularly and without notice, so the build pins
+# the commit and records the SHA256; a version change must re-run the eval.
+# Verified: this URL downloads byte-identical to work/ip2region-eval/
+# ipv4_source.txt (sha256 67fa8390...1ec02f5, 516,934 lines).
+I2R_URL="https://raw.githubusercontent.com/lionsoul2014/ip2region/f1781b7/data/ipv4_source.txt"
 # IPv6 overlay sources: GeoCN.mmdb (district-level codes, primary) and
 # metowolf's qqwry.ipdb (same CZ88 data as qqwry.dat, IPv4+IPv6; the
 # province fallback where GeoCN has no data).
@@ -68,6 +76,7 @@ fetch() {
 
 fetch "$GEOLITE_URL" data/GeoLite2-City.mmdb
 fetch "$QQWRY_URL" data/qqwry.dat
+fetch "$I2R_URL" data/ip2region_ipv4_source.txt
 fetch "$DBIP_URL" data/dbip-city-lite.csv.gz
 fetch "$RIR_URL" data/delegated-apnic-latest
 fetch "$IPDB_URL" data/qqwry.ipdb
@@ -97,15 +106,17 @@ go -C build build -o walk_ipdb ./cmd/walk_ipdb/
 # --- step 1: GeoLite2 province/city tables
 ./build/extract_geolite data/GeoLite2-City.mmdb work/geolite_cn.json work/geolite_networks.csv
 
-# --- step 2: qqwry -> merged CIDRs (RIR-guarded)
+# --- step 2: ip2region (primary) + qqwry (fallback) -> merged CIDRs
+# (RIR-guarded; province guard logged to work/i2r_province_guard.csv).
 # DB-IP Lite coordinates are prepared once and cached in work/; rebuild them
 # only when missing.
 if [ ! -f work/dbip_cn_coords.json ]; then
   "$PY" build/dbip_coords.py data/dbip-city-lite.csv.gz work/dbip_cn_coords.json work/geolite_cn.json
 fi
-"$PY" build/merge_qqwry.py \
-  data/qqwry.dat work/geolite_cn.json work/merged_cidrs.jsonl work/merge_stats.json \
-  work/dbip_cn_coords.json data/delegated-apnic-latest
+"$PY" build/merge_ip2region.py \
+  data/ip2region_ipv4_source.txt data/qqwry.dat work/geolite_cn.json \
+  work/merged_cidrs.jsonl work/merge_stats.json \
+  work/dbip_cn_coords.json data/delegated-apnic-latest work/i2r_province_guard.csv
 
 # --- step 2b: IPv6 overlay CIDRs (GeoCN primary, qqwry.ipdb fallback).
 # The last argument is the operator-scope directory; "none" disables the
@@ -124,6 +135,13 @@ GOMEMLIMIT=5GiB ./build/build_mmdb \
   data/GeoLite2-City.mmdb work/geolite_cn.json work/merged_cidrs.jsonl \
   GeoLite2-City-CN.mmdb conflicts.csv work/build_stats.json \
   work/merged_ipv6.jsonl
+
+# province-guard overrides (ip2region province disagreed with qqwry;
+# qqwry won) are appended to conflicts.csv in the same 8-column format.
+if [ -f work/i2r_province_guard.csv ]; then
+  tail -n +2 work/i2r_province_guard.csv >> conflicts.csv
+  echo "appended $(($(wc -l < work/i2r_province_guard.csv) - 1)) i2r_province_guard rows to conflicts.csv"
+fi
 
 # --- step 4: verification (§5.1/§5.2/§5.3), needs node + the maxmind package
 if command -v node >/dev/null 2>&1; then
@@ -144,7 +162,7 @@ fi
 
 # --- step 5: checksums of the deliverables
 sha256sum GeoLite2-City-CN.mmdb conflicts.csv README.md \
-  build/build.sh build/merge_qqwry.py build/merge_ipv6.py \
+  build/build.sh build/merge_qqwry.py build/merge_ip2region.py build/merge_ipv6.py \
   build/prefecture_cities.json build/division_cities.json \
   build/cmd/build_mmdb/main.go build/cmd/extract_geolite/main.go \
   build/cmd/extract_geocn/main.go build/cmd/walk_ipdb/main.go \

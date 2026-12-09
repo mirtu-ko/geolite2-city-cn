@@ -1,16 +1,22 @@
 // Command build_mmdb builds GeoLite2-City-CN.mmdb.
 //
 // It loads the official GeoLite2-City.mmdb as the baseline tree, then
-// inserts the qqwry-derived mainland-China CIDRs from merged_cidrs.jsonl
-// (produced by build/merge_qqwry.py) on top, so every non-CN and every IPv6
-// network stays byte-identical to GeoLite2 while mainland IPv4 gains
-// city-level coverage. An optional second file, merged_ipv6.jsonl
-// (produced by build/merge_ipv6.py from GeoCN + qqwry.ipdb), adds an IPv6
-// overlay with a stricter rule: a CIDR is inserted ONLY where the original
-// GeoLite2 record has country CN (or nothing at all) and NO subdivision and
-// NO city, so GeoLite2's existing IPv6 cities (e.g. HB/Xiaogan) are never
-// overwritten. IPv6 fills are listed in conflicts.csv as
-// ipv6_city_added / ipv6_province_added.
+// inserts the mainland-China CIDRs from merged_cidrs.jsonl (v3: produced
+// by build/merge_ip2region.py from ip2region primary + qqwry fallback)
+// on top, so every non-CN and every IPv6 network stays byte-identical
+// to GeoLite2 while mainland IPv4 gains city-level coverage. An optional
+// second file, merged_ipv6.jsonl (produced by build/merge_ipv6.py from
+// GeoCN + qqwry.ipdb), adds an IPv6 overlay with a stricter rule: a CIDR
+// is inserted ONLY where the original GeoLite2 record has country CN
+// (or nothing at all) and NO subdivision and NO city, so GeoLite2's
+// existing IPv6 cities (e.g. HB/Xiaogan) are never overwritten. IPv6
+// fills are listed in conflicts.csv as ipv6_city_added /
+// ipv6_province_added.
+//
+// v3 adds the same never-drop-a-city protection to the IPv4 overlay:
+// a CIDR whose row would remove a GeoLite2 city (city_removed, or
+// province_differs while GeoLite2 has a city) is skipped entirely and
+// listed as city_kept, so the GeoLite2 record survives whole.
 //
 // While inserting, it also compares each CIDR against the ORIGINAL GeoLite2
 // record at the CIDR's start and midpoint IPs and writes conflicts.csv for
@@ -172,6 +178,42 @@ func main() {
 		if err != nil {
 			fatal(fmt.Errorf("bad cidr %q: %w", row.CIDR, err))
 		}
+		// v3: probe the ORIGINAL GeoLite2 record at the CIDR's start and
+		// midpoint BEFORE inserting. A province-only overlay row must
+		// never wipe a GeoLite2 city (the v2 city_removed defect: 1,548
+		// CIDRs): if either probe shows GeoLite2 has a city that this
+		// row would remove (city_removed, or province_differs while
+		// GeoLite2 has a city), keep the GeoLite2 record whole, list
+		// the CIDR as city_kept in conflicts.csv, and skip the insert.
+		ips := []netip.Addr{cidrStart(ipnet), cidrMid(ipnet)}
+		type probe struct {
+			kind, gCountry, gProv, gCity string
+			ip                          netip.Addr
+		}
+		probes := make([]probe, 0, len(ips))
+		wouldRemoveCity := false
+		for _, ip := range ips {
+			kind, gCountry, gProv, gCity := checkConflict(orig, ip, row)
+			probes = append(probes, probe{kind, gCountry, gProv, gCity, ip})
+			if kind == "city_removed" || (kind == "province_differs" && gCity != "") {
+				wouldRemoveCity = true
+			}
+		}
+		if wouldRemoveCity {
+			stats["skipped_city_kept"]++
+			seenKept := map[string]bool{}
+			for _, p := range probes {
+				if p.gCity == "" || seenKept["city_kept"] {
+					continue
+				}
+				seenKept["city_kept"] = true
+				conflictKinds["city_kept"]++
+				fmt.Fprintf(cw, "%s,%s,%s,%s,%s,%s,%s,%s\n",
+					row.CIDR, p.ip.String(), "city_kept", row.Prov, row.CityEn,
+					p.gCountry, p.gProv, p.gCity)
+			}
+			continue
+		}
 		key := row.Prov + "|" + row.CityZh + "|" + row.CityEn
 		rec, ok := recordCache[key]
 		if !ok {
@@ -184,11 +226,11 @@ func main() {
 		inserted++
 		stats["inserted_by_source:"+row.Source]++
 
-		// conflict check at the CIDR's start IP, then its midpoint IP
-		ips := []netip.Addr{cidrStart(ipnet), cidrMid(ipnet)}
+		// conflict check reuses the pre-insert probes (same start +
+		// midpoint IPs as v2)
 		seenKinds := map[string]bool{}
-		for _, ip := range ips {
-			kind, gCountry, gProv, gCity := checkConflict(orig, ip, row)
+		for _, p := range probes {
+			kind, gCountry, gProv, gCity, ip := p.kind, p.gCountry, p.gProv, p.gCity, p.ip
 			if kind == "" {
 				continue
 			}
@@ -351,6 +393,7 @@ func main() {
 	meta := map[string]any{
 		"database_type":     "GeoLite2-City-CN",
 		"inserted_cidrs":    inserted,
+		"skipped_city_kept": stats["skipped_city_kept"],
 		"distinct_records":  len(recordCache),
 		"conflict_kinds":    conflictKinds,
 		"added_counts":      map[string]int{"city_added": stats["city_added"], "province_added": stats["province_added"]},
