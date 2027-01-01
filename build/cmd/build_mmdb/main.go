@@ -9,7 +9,7 @@
 // GeoCN + qqwry.ipdb), adds an IPv6 overlay with a stricter rule: a CIDR
 // is inserted ONLY where the original GeoLite2 record has country CN
 // (or nothing at all) and NO subdivision and NO city, so GeoLite2's
-// existing IPv6 cities (e.g. HB/Xiaogan) are never overwritten. IPv6
+// existing IPv6 cities are never overwritten. IPv6
 // fills are listed in conflicts.csv as ipv6_city_added /
 // ipv6_province_added.
 //
@@ -263,7 +263,8 @@ func main() {
 	// --- IPv6 overlay (optional): insert ONLY where GeoLite2 has no
 	// subdivision and no city (and country CN or nothing). This is the
 	// fill-gaps-only rule: GeoLite2's existing IPv6 cities are never
-	// overwritten, so the 2409:8a4c:... Xiaogan regression point survives.
+	// overwritten (the 2409:8a4c:... point was HB/Xiaogan in GeoLite2
+	// until MaxMind's 2026-12-29 base changed it to HB/Wuhan).
 	if ipv6Path != "" {
 		v6f, err := os.Open(ipv6Path)
 		if err != nil {
@@ -616,10 +617,11 @@ func selfCheck(path string) []string {
 		{"192.161.160.202", "CA", "Los Angeles"},
 		{"8.8.8.8", "", ""},
 		// IPv6 overlay: GeoCN fill (GeoLite2 had country only), the
-		// Xiaogan regression point (must survive: fill-gaps-only skips
-		// it), a both-sources-agree case, and a no-data case.
+		// former Xiaogan regression point (fill-gaps-only skips it;
+		// MaxMind's 2026-12-29 base changed its city to Wuhan), a
+		// both-sources-agree case, and a no-data case.
 		{"2409:8a38:28:5a50:2cb3:d356:ea83:44c0", "JX", "Nanchang"},
-		{"2409:8a4c:ecd:b00:1497:11ff:fec1:eedb", "HB", "Xiaogan"},
+		{"2409:8a4c:ecd:b00:1497:11ff:fec1:eedb", "HB", "Wuhan"},
 		{"2409:6e16:fac3:1ee3:d91e:ebc0:aa65:d878", "ZJ", "Hangzhou"},
 		{"2409:1bc8:7d20:82fd:2726:bc3f:5111:b698", "", ""},
 	} {

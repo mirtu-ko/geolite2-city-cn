@@ -3,8 +3,9 @@
 
 Queries the 102 IPv6 samples (work/ipv6_samples.json) against the merged
 mmdb and reports, per stratum, how many gained a province / a city versus
-the original GeoLite2. Also asserts the two spec IPv6s and the Xiaogan
-regression point.
+the original GeoLite2. Also asserts the two spec IPv6s (the former
+Xiaogan regression point now expects Wuhan: MaxMind's 2026-12-29
+GeoLite2 base changed that range's city from Xiaogan to Wuhan).
 
 Usage: ipv6_verify.py <merged.mmdb> <orig GeoLite2.mmdb> <out.json>
 """
@@ -16,7 +17,8 @@ import maxminddb
 
 SPEC = {
     "2409:8a38:28:5a50:2cb3:d356:ea83:44c0": ("JX", "Nanchang"),
-    "2409:8a4c:ecd:b00:1497:11ff:fec1:eedb": ("HB", "Xiaogan"),
+    # was ("HB", "Xiaogan") until MaxMind's 2026-12-29 base moved it to Wuhan
+    "2409:8a4c:ecd:b00:1497:11ff:fec1:eedb": ("HB", "Wuhan"),
 }
 
 

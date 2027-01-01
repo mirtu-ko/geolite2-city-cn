@@ -20,8 +20,8 @@ Rules (agreed with the user):
      district codes are truncated to prefecture level (city only, never
      district, per task §4). The build step (build_mmdb) additionally
      only inserts where GeoLite2 has no subdivision and no city, so
-     GeoLite2's existing IPv6 cities (e.g. HB/Xiaogan) are never
-     overwritten; this script only prepares the candidate CIDRs.
+     GeoLite2's existing IPv6 cities are never overwritten; this
+     script only prepares the candidate CIDRs.
 
 Usage:
   merge_ipv6.py <geocn_v6.tsv> <ipdb_v6.tsv> <geolite_cn.json>
